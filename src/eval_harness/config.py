@@ -21,7 +21,9 @@ class Settings(BaseSettings):
     llm_api_key: str = Field(default="")
     llm_model: str = Field(default="openai/gpt-oss-20b")
     judge_pace_seconds: float = Field(default=1.5, ge=0.0, le=10.0)
-
+    # OpenTelemetry (set to http://127.0.0.1:6006/v1/traces when Phoenix is running)
+    otel_service_name: str = Field(default="ai-eval-observability")
+    otel_exporter_otlp_endpoint: str = Field(default="")
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:

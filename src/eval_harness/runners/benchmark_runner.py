@@ -27,7 +27,8 @@ from eval_harness.schemas.eval_models import (
     BenchmarkDataset,
     CaseEvaluationResult,
 )
-
+from opentelemetry import trace as otel_trace
+from eval_harness.observability import build_tracer
 
 def _avg(values: list[float]) -> float:
     if not values:
@@ -88,11 +89,13 @@ class BenchmarkRunner:
         judge: JudgeProtocol | None = None,
         rag_transport: httpx.BaseTransport | None = None,
         agent_transport: httpx.BaseTransport | None = None,
+        tracer: otel_trace.Tracer | None = None,
     ) -> None:
         self._settings = settings
         self._judge = judge
         self._rag_transport = rag_transport
         self._agent_transport = agent_transport
+        self._tracer = tracer
 
     def _evaluate_case(
         self,
@@ -297,6 +300,10 @@ class BenchmarkRunner:
         timeout = httpx.Timeout(self._settings.request_timeout_seconds)
         results: list[CaseEvaluationResult] = []
         total = len(dataset.cases)
+        active_tracer = self._tracer or otel_trace.get_tracer("eval_harness")
+        with active_tracer.start_as_current_span("eval.run") as run_span:
+            run_span.set_attribute("dataset.version", dataset.version)
+            run_span.set_attribute("dataset.total_cases", total)
 
         with (
             httpx.Client(
@@ -394,7 +401,7 @@ def main(argv: list[str] | None = None) -> int:
     judge = LLMJudgeEvaluator(settings) if args.judge else None
     runner = BenchmarkRunner(settings=settings, judge=judge)
     report = runner.run(dataset=dataset, save_reports=True)
-
+    tracer, provider = build_tracer(settings.otel_service_name, settings.otel_exporter_otlp_endpoint)
     print(render_markdown_report(report))
     return 0
 

@@ -1,0 +1,11 @@
+services:
+  phoenix:
+    image: arizephoenix/phoenix:latest
+    container_name: eval_phoenix
+    restart: unless-stopped
+    ports:
+      - "6006:6006"
+    deploy:
+      resources:
+        limits:
+          memory: 512M
