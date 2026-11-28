@@ -1,10 +1,12 @@
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import sys
 import time
+from datetime import datetime, timezone
+from pathlib import Path
+
 import httpx
+from opentelemetry import trace as otel_trace
 
 from eval_harness.config import Settings, get_settings
 from eval_harness.evaluators.agent_metrics import (
@@ -21,14 +23,14 @@ from eval_harness.metrics.retrieval_metrics import (
     precision_at_k,
     recall_at_k,
 )
+from eval_harness.observability import build_tracer
 from eval_harness.schemas.eval_models import (
     BaselineReport,
     BenchmarkCase,
     BenchmarkDataset,
     CaseEvaluationResult,
 )
-from opentelemetry import trace as otel_trace
-from eval_harness.observability import build_tracer
+
 
 def _avg(values: list[float]) -> float:
     if not values:
@@ -317,17 +319,31 @@ class BenchmarkRunner:
                 transport=self._agent_transport,
             ) as agent_client,
         ):
-            for idx, case in enumerate(dataset.cases, start=1):
-                print(
-                    f"[{idx}/{total}] Evaluating {case.case_id} ({case.category})...",
-                    flush=True,
-                )
-                res = self._evaluate_case(case, rag_client, agent_client)
-                status_tag = (
-                    "PASS" if res.workflow_succeeded else f"FAIL ({res.failure_reason})"
-                )
-                print(f"       -> {status_tag} [{res.agent_latency_ms} ms]", flush=True)
-                results.append(res)
+           for idx, case in enumerate(dataset.cases, start=1):
+                        print(
+                            f"[{idx}/{total}] Evaluating {case.case_id} ({case.category})...",
+                            flush=True,
+                        )
+                        with active_tracer.start_as_current_span(
+                            f"eval.case.{case.case_id}"
+                        ) as span:
+                            res = self._evaluate_case(case, rag_client, agent_client)
+                            span.set_attribute("case.id", case.case_id)
+                            span.set_attribute("case.category", case.category)
+                            span.set_attribute("eval.workflow_succeeded", res.workflow_succeeded)
+                            span.set_attribute("eval.agent_latency_ms", res.agent_latency_ms)
+                            span.set_attribute("eval.total_tokens", res.total_tokens)
+                            span.set_attribute("eval.hallucination", res.hallucination_detected)
+                            if res.retrieval_recall_at_k is not None:
+                                span.set_attribute("eval.recall_at_k", res.retrieval_recall_at_k)
+                            if res.retrieval_mrr is not None:
+                                span.set_attribute("eval.mrr", res.retrieval_mrr)
+
+                        status_tag = (
+                            "PASS" if res.workflow_succeeded else f"FAIL ({res.failure_reason})"
+                        )
+                        print(f"       -> {status_tag} [{res.agent_latency_ms} ms]", flush=True)
+                        results.append(res)
 
         recalls = [r.retrieval_recall_at_k for r in results if r.retrieval_recall_at_k is not None]
         precs = [r.retrieval_precision_at_k for r in results if r.retrieval_precision_at_k is not None]
@@ -398,11 +414,16 @@ def main(argv: list[str] | None = None) -> int:
     raw = json.loads(Path(args.dataset).read_text(encoding="utf-8"))
     dataset = BenchmarkDataset.model_validate(raw)
 
-    judge = LLMJudgeEvaluator(settings) if args.judge else None
-    runner = BenchmarkRunner(settings=settings, judge=judge)
-    report = runner.run(dataset=dataset, save_reports=True)
-    tracer, provider = build_tracer(settings.otel_service_name, settings.otel_exporter_otlp_endpoint)
-    print(render_markdown_report(report))
+    tracer, provider = build_tracer(
+        settings.otel_service_name, settings.otel_exporter_otlp_endpoint
+    )
+    try:
+        judge = LLMJudgeEvaluator(settings) if args.judge else None
+        runner = BenchmarkRunner(settings=settings, judge=judge, tracer=tracer)
+        report = runner.run(dataset=dataset, save_reports=True)
+        print(render_markdown_report(report))
+    finally:
+        provider.shutdown()
     return 0
 
 

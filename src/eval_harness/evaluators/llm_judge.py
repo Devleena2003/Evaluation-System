@@ -1,7 +1,10 @@
 import logging
 from typing import Protocol
+
+import httpx
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
+from openai import OpenAIError
 from pydantic import BaseModel, Field
 
 from eval_harness.config import Settings
@@ -81,6 +84,6 @@ class LLMJudgeEvaluator:
             if isinstance(verdict, JudgeVerdict):
                 return verdict
             return None
-        except Exception as exc:
+        except (OpenAIError, httpx.HTTPError, ValueError, TypeError) as exc:
             logger.warning("LLM judge call failed (%s); skipping judge score.", exc)
             return None

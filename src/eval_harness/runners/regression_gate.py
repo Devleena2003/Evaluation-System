@@ -1,7 +1,7 @@
 import argparse
-import json
-from pathlib import Path
 import sys
+from pathlib import Path
+
 from pydantic import BaseModel
 
 from eval_harness.schemas.eval_models import BaselineReport

@@ -1,5 +1,5 @@
-from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 import httpx
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from eval_harness.config import Settings
 from eval_harness.observability import build_tracer
